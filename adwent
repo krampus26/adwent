@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Snake</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      background: #0b0e14;
+      color: #f0f6fc;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 12px;
+    }
+    .hud {
+      display: flex;
+      gap: 20px;
+      font-size: 16px;
+      font-weight: 600;
+      color: #c9d1d9;
+    }
+    .hud span {
+      color: #58a6ff;
+    }
+    .board-wrap {
+      position: relative;
+      width: 300px;
+      height: 300px;
+    }
+    canvas {
+      display: block;
+      width: 300px;
+      height: 300px;
+      background: #11161f;
+      border: 2px solid #30363d;
+      border-radius: 10px;
+    }
+    .overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(11, 14, 20, 0.86);
+      border-radius: 10px;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      text-align: center;
+      padding: 16px;
+    }
+    .overlay.visible {
+      display: flex;
+    }
+    .overlay p {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 600;
+    }
+    .overlay button {
+      background: #238636;
+      color: #ffffff;
+      border: none;
+      border-radius: 8px;
+      padding: 12px 20px;
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .overlay button:active {
+      background: #2ea043;
+    }
+    .pad {
+      display: grid;
+      grid-template-columns: repeat(3, 64px);
+      gap: 8px;
+      margin-top: 4px;
+    }
+    .pad button {
+      width: 64px;
+      height: 54px;
+      font-size: 22px;
+      background: #161b22;
+      color: #f0f6fc;
+      border: 1px solid #30363d;
+      border-radius: 10px;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    .pad button:active {
+      background: #238636;
+    }
+    .empty {
+      visibility: hidden;
+    }
+  </style>
+</head>
+<body>
+  <div class="hud" id="hud">
+    <div>Runda: <span id="roundText">1 / 5</span></div>
+    <div>Jabłka: <span id="scoreText">0</span></div>
+  </div>
+
+  <div class="board-wrap">
+    <canvas id="board" width="300" height="300"></canvas>
+    <div class="overlay" id="overlay">
+      <p id="crashMsg">Koniec rundy</p>
+      <button type="button" id="restartBtn">Zagraj ponownie</button>
+    </div>
+  </div>
+
+  <div class="pad" id="controls">
+    <span class="empty"></span>
+    <button type="button" id="btnUp">▲</button>
+    <span class="empty"></span>
+    <button type="button" id="btnLeft">◀</button>
+    <button type="button" id="btnDown">▼</button>
+    <button type="button" id="btnRight">▶</button>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("board");
+    const ctx = canvas.getContext("2d");
+    const hud = document.getElementById("hud");
+    const roundText = document.getElementById("roundText");
+    const scoreText = document.getElementById("scoreText");
+    const overlay = document.getElementById("overlay");
+    const crashMsg = document.getElementById("crashMsg");
+    const restartBtn = document.getElementById("restartBtn");
+    const controls = document.getElementById("controls");
+
+    const GRID = 15;
+    const CELL = 20;
+    const TOTAL_ROUNDS = 5;
+    const APPLE_COUNT = 4;
+    const OBSTACLE_COUNT = 6;
+
+    const FIVE_PATH = [
+      { x: 10, y: 2 }, { x: 9, y: 2 }, { x: 8, y: 2 }, { x: 7, y: 2 }, { x: 6, y: 2 }, { x: 5, y: 2 }, { x: 4, y: 2 },
+      { x: 4, y: 3 }, { x: 4, y: 4 }, { x: 4, y: 5 }, { x: 4, y: 6 },
+      { x: 5, y: 6 }, { x: 6, y: 6 }, { x: 7, y: 6 }, { x: 8, y: 6 }, { x: 9, y: 6 }, { x: 10, y: 6 },
+      { x: 10, y: 7 }, { x: 10, y: 8 }, { x: 10, y: 9 }, { x: 10, y: 10 }, { x: 10, y: 11 },
+      { x: 9, y: 11 }, { x: 8, y: 11 }, { x: 7, y: 11 }, { x: 6, y: 11 }, { x: 5, y: 11 }, { x: 4, y: 11 }
+    ];
+
+    let roundsCompleted = 0;
+    let score = 0;
+    let snake = [];
+    let obstacles = [];
+    let apples = [];
+    let dir = { x: 1, y: 0 };
+    let turnQueue = [];
+    let running = false;
+    let finishedAll = false;
+    let loopId = null;
+
+    function isCellOccupied(x, y) {
+      if (snake.some(s => s.x === x && s.y === y)) return true;
+      if (obstacles.some(o => o.x === x && o.y === y)) return true;
+      if (apples.some(a => a.x === x && a.y === y)) return true;
+      return false;
+    }
+
+    function randomFreeCell(avoidStartRow) {
+      for (let tries = 0; tries < 500; tries++) {
+        const x = Math.floor(Math.random() * GRID);
+        const y = Math.floor(Math.random() * GRID);
+        if (avoidStartRow && y === 7 && x >= 1 && x <= 10) continue;
+        if (!isCellOccupied(x, y)) return { x, y };
+      }
+      return null;
+    }
+
+    function setupRound() {
+      snake = [
+        { x: 3, y: 7 },
+        { x: 2, y: 7 },
+        { x: 1, y: 7 }
+      ];
+      obstacles = [];
+      apples = [];
+      dir = { x: 1, y: 0 };
+      turnQueue = [];
+      score = 0;
+      running = true;
+
+      for (let i = 0; i < OBSTACLE_COUNT; i++) {
+        const cell = randomFreeCell(true);
+        if (cell) obstacles.push(cell);
+      }
+
+      for (let i = 0; i < APPLE_COUNT; i++) {
+        const cell = randomFreeCell(false);
+        if (cell) apples.push(cell);
+      }
+
+      roundText.textContent = (roundsCompleted + 1) + " / " + TOTAL_ROUNDS;
+      scoreText.textContent = score;
+      overlay.classList.remove("visible");
+      drawBoard();
+
+      clearInterval(loopId);
+      loopId = setInterval(tick, 175);
+    }
+
+    function queueTurn(nx, ny) {
+      if (!running || finishedAll) return;
+      const last = turnQueue.length > 0 ? turnQueue[turnQueue.length - 1] : dir;
+      if (nx === -last.x && ny === -last.y) return;
+      if (nx === last.x && ny === last.y) return;
+      if (turnQueue.length < 2) {
+        turnQueue.push({ x: nx, y: ny });
+      }
+    }
+
+    function showFinalFive() {
+      finishedAll = true;
+      running = false;
+      clearInterval(loopId);
+      overlay.classList.remove("visible");
+      controls.style.display = "none";
+      hud.style.display = "none";
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      FIVE_PATH.forEach((seg, index) => {
+        ctx.fillStyle = index === 0 ? "#7ee787" : "#2ea043";
+        ctx.fillRect(seg.x * CELL + 1, seg.y * CELL + 1, CELL - 2, CELL - 2);
+      });
+
+      const head = FIVE_PATH[0];
+      ctx.fillStyle = "#0b0e14";
+      ctx.fillRect(head.x * CELL + 5, head.y * CELL + 5, 3, 3);
+      ctx.fillRect(head.x * CELL + 12, head.y * CELL + 5, 3, 3);
+    }
+
+    function handleCrash() {
+      running = false;
+      clearInterval(loopId);
+      roundsCompleted += 1;
+
+      if (roundsCompleted >= TOTAL_ROUNDS) {
+        showFinalFive();
+      } else {
+        crashMsg.textContent = "Koniec rundy " + roundsCompleted + " z " + TOTAL_ROUNDS;
+        overlay.classList.add("visible");
+      }
+    }
+
+    function tick() {
+      if (!running || finishedAll) return;
+
+      if (turnQueue.length > 0) {
+        dir = turnQueue.shift();
+      }
+
+      const head = {
+        x: snake[0].x + dir.x,
+        y: snake[0].y + dir.y
+      };
+
+      const hitWall = head.x < 0 || head.y < 0 || head.x >= GRID || head.y >= GRID;
+      const hitObstacle = obstacles.some(o => o.x === head.x && o.y === head.y);
+      const hitTail = snake.some(s => s.x === head.x && s.y === head.y);
+
+      if (hitWall || hitObstacle || hitTail) {
+        handleCrash();
+        return;
+      }
+
+      snake.unshift(head);
+
+      const eatenIndex = apples.findIndex(a => a.x === head.x && a.y === head.y);
+      if (eatenIndex !== -1) {
+        score += 1;
+        scoreText.textContent = score;
+        apples.splice(eatenIndex, 1);
+        const newApple = randomFreeCell(false);
+        if (newApple) apples.push(newApple);
+      } else {
+        snake.pop();
+      }
+
+      drawBoard();
+    }
+
+    function drawBoard() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      ctx.fillStyle = "#6e7681";
+      obstacles.forEach(o => {
+        ctx.fillRect(o.x * CELL + 1, o.y * CELL + 1, CELL - 2, CELL - 2);
+      });
+
+      ctx.fillStyle = "#f85149";
+      apples.forEach(a => {
+        ctx.beginPath();
+        ctx.arc(a.x * CELL + CELL / 2, a.y * CELL + CELL / 2, CELL / 2 - 3, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      snake.forEach((s, index) => {
+        ctx.fillStyle = index === 0 ? "#7ee787" : "#2ea043";
+        ctx.fillRect(s.x * CELL + 1, s.y * CELL + 1, CELL - 2, CELL - 2);
+      });
+    }
+
+    function bindButton(btn, x, y) {
+      btn.addEventListener("touchstart", function(e) {
+        e.preventDefault();
+        queueTurn(x, y);
+      }, { passive: false });
+      btn.addEventListener("click", function() {
+        queueTurn(x, y);
+      });
+    }
+
+    bindButton(document.getElementById("btnUp"), 0, -1);
+    bindButton(document.getElementById("btnDown"), 0, 1);
+    bindButton(document.getElementById("btnLeft"), -1, 0);
+    bindButton(document.getElementById("btnRight"), 1, 0);
+
+    document.addEventListener("keydown", function(e) {
+      if (e.key === "ArrowUp" || e.key === "w" || e.key === "W") queueTurn(0, -1);
+      if (e.key === "ArrowDown" || e.key === "s" || e.key === "S") queueTurn(0, 1);
+      if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") queueTurn(-1, 0);
+      if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") queueTurn(1, 0);
+    });
+
+    restartBtn.addEventListener("click", function() {
+      if (!finishedAll) setupRound();
+    });
+
+    setupRound();
+  </script>
+</body>
+</html>
